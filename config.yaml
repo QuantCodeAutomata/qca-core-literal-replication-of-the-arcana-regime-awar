@@ -1,0 +1,140 @@
+# ARCANA Strategy Configuration
+# All ambiguities are explicitly documented here
+
+# ─── Data ────────────────────────────────────────────────────────────────────
+data:
+  start_date: "2010-01-01"
+  end_date: "2025-12-31"
+  warmup_end: "2012-12-31"
+  trading_start: "2013-01-01"
+  trading_end: "2025-12-31"
+  in_sample_end: "2020-12-31"
+  out_of_sample_start: "2021-01-01"
+  cache_dir: "data"
+
+# ─── Universe ─────────────────────────────────────────────────────────────────
+universe:
+  exclude_tickers: ["SPY", "AMT"]
+  # AMBIGUITY: paper does not specify point-in-time vs static universe
+  # BRANCH: using static universe (documented ambiguity)
+  use_point_in_time: false
+
+# ─── Pair Selection ───────────────────────────────────────────────────────────
+pair_selection:
+  formation_window_years: 3
+  adf_significance_level: 0.05
+  # AMBIGUITY: paper does not specify ADF lag selection method
+  adf_max_lags: null  # null = auto (statsmodels default)
+  half_life_min: 5
+  half_life_max: 80
+  ar1_r2_min: 0.05
+  quality_score: "r2_over_halflife"  # Q = R^2 / half_life
+  # AMBIGUITY: paper inconsistently states 10 vs 20 pairs
+  # PRIMARY LITERAL BRANCH: 10 pairs (text says "top 10 pairs")
+  selected_pairs_per_year: 10
+  # Pair ordering for OLS: alphabetical ticker order
+  pair_ordering: "alphabetical"
+
+# ─── HMM Regime ───────────────────────────────────────────────────────────────
+hmm:
+  n_states: 3
+  covariance_type: "full"
+  n_iter: 1000
+  n_init: 10
+  random_seed: 42
+  # Feature: x_t = [2.5 * r_SPY,t, sigma20_SPY,t]
+  return_weight: 2.5
+  vol_lookback: 20
+  # AMBIGUITY: paper implies full-sample smoothed HMM (look-ahead)
+  # BRANCH: full_sample_smoothed (literal paper branch)
+  hmm_mode: "full_sample_smoothed"  # options: full_sample_smoothed, expanding_filtered
+  # State labeling: Bull=highest mean return, Crisis=lowest
+  state_labels: ["Bull", "Neutral", "Crisis"]
+
+# ─── Signal Engine ────────────────────────────────────────────────────────────
+signal:
+  zscore_lookback: 60
+  entry_threshold: 2.0
+  exit_threshold: 0.5
+  stop_threshold: 4.0
+  # AMBIGUITY: paper says "open long spread when Z > 2" but does not clearly state short rule
+  # LITERAL BRANCH: long spread when Z > 2.0, short spread when Z < -2.0 (symmetric)
+  # This ambiguity is logged in the reproducibility report
+  signal_convention: "literal"  # options: literal, mean_reversion
+
+# ─── Position Sizing ──────────────────────────────────────────────────────────
+sizing:
+  base_leg_weight: 0.10  # 10% of portfolio per leg
+  max_open_pairs: 10
+  # Regime scalars
+  regime_scalars:
+    Bull: 1.0
+    Neutral: 0.7
+    Crisis: 0.0
+  # Volatility targeting
+  vol_target: 0.10  # 10% annualized
+  vol_lookback: 60
+  vol_scalar_cap: 3.0
+  # AMBIGUITY: paper does not clearly state whether Crisis zeros existing positions
+  # BRANCH: scale_all_open_positions (Crisis zeros all positions)
+  regime_application_mode: "scale_all_open_positions"  # options: scale_all_open_positions, new_entries_only
+  # AMBIGUITY: equal dollar vs hedge-ratio-adjusted
+  # BRANCH: equal_dollar (10% per leg)
+  live_weight_scheme: "equal_dollar"  # options: equal_dollar, hedge_ratio_adjusted
+  # Priority rule for >10 simultaneous entries
+  entry_priority: "highest_abs_zscore"  # options: highest_abs_zscore, best_quality_rank, first_come
+
+# ─── Transaction Costs ────────────────────────────────────────────────────────
+costs:
+  # 5 bps per side for liquid names, 15 bps per side for less liquid
+  liquid_cost_bps: 5
+  illiquid_cost_bps: 15
+  # Liquidity threshold: stocks with avg daily volume > threshold are liquid
+  # AMBIGUITY: paper does not specify exact threshold
+  liquidity_threshold_adv_usd: 1_000_000_000  # $1B ADV = liquid
+
+# ─── Risk Controls ────────────────────────────────────────────────────────────
+risk:
+  daily_loss_suspend_threshold: 0.02   # 2% daily loss suspends new entries
+  drawdown_suspend_threshold: 0.08     # 8% drawdown suspends trading
+  drawdown_resume_threshold: 0.04      # resume when drawdown recovers to 4%
+  # AMBIGUITY: paper does not define whether suspension means new entries only or full liquidation
+  # BRANCH: new_entries_only (documented ambiguity)
+  suspend_mode: "new_entries_only"  # options: new_entries_only, force_flatten
+
+# ─── Analytics ────────────────────────────────────────────────────────────────
+analytics:
+  risk_free_rate: 0.0
+  trading_days_per_year: 252
+  bootstrap_n_resamples: 10000
+  bootstrap_seed: 42
+  newey_west_lags: 5
+  ljung_box_lag: 20
+
+# ─── Reproducibility Report ───────────────────────────────────────────────────
+reproducibility:
+  ambiguities:
+    - id: "pair_count"
+      description: "Paper inconsistently states 10 vs 20 pairs per year"
+      branch_used: "10 pairs (literal text)"
+    - id: "signal_direction"
+      description: "Paper says 'long spread when Z > 2' but does not clearly state short rule"
+      branch_used: "symmetric: long when Z < -2, short when Z > 2"
+    - id: "hmm_causality"
+      description: "Paper implies full-sample HMM (look-ahead bias)"
+      branch_used: "full_sample_smoothed"
+    - id: "crisis_regime_handling"
+      description: "Paper does not specify whether Crisis zeros existing positions"
+      branch_used: "scale_all_open_positions (Crisis=0 zeros all)"
+    - id: "live_weight_scheme"
+      description: "Paper does not clearly specify equal-dollar vs hedge-ratio-adjusted"
+      branch_used: "equal_dollar"
+    - id: "circuit_breaker_scope"
+      description: "Paper does not define whether suspension means new entries only or full liquidation"
+      branch_used: "new_entries_only"
+    - id: "universe_point_in_time"
+      description: "Paper does not specify point-in-time vs static universe"
+      branch_used: "static universe"
+    - id: "adf_lag_selection"
+      description: "Paper does not specify ADF lag selection method"
+      branch_used: "statsmodels auto (AIC)"
